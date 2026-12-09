@@ -61,6 +61,11 @@ class AtlasGame:
     game_log_id: Optional[int] = None
     lobby_message_id: Optional[int] = None
 
+    # A round ends after every player active at its start has taken a turn.
+    rounds_completed: int = 0
+    turns_in_round: int = 0
+    round_player_count: int = 0
+
     # ------------------------------------------------------------------
     # Lobby management
     # ------------------------------------------------------------------
@@ -104,6 +109,9 @@ class AtlasGame:
     def start(self) -> None:
         self.status = GameStatus.RUNNING
         self.turn_index = 0
+        self.rounds_completed = 0
+        self.turns_in_round = 0
+        self.round_player_count = len(self.active_players())
         # Make sure the starting player isn't somehow already eliminated.
         while self.players and self.players[self.turn_index].eliminated:
             self.turn_index = (self.turn_index + 1) % len(self.players)
@@ -171,6 +179,18 @@ class AtlasGame:
         if next_player is not None and next_player.eliminated:
             next_player = None
         return current, next_player
+
+    def complete_turn(self) -> bool:
+        """Record a finished turn; return True when a full round completes."""
+        if self.status != GameStatus.RUNNING:
+            return False
+        self.turns_in_round += 1
+        if self.round_player_count <= 0 or self.turns_in_round < self.round_player_count:
+            return False
+        self.rounds_completed += 1
+        self.turns_in_round = 0
+        self.round_player_count = len(self.active_players())
+        return True
 
     def is_over(self) -> bool:
         return len(self.active_players()) <= 1
