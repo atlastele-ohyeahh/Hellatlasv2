@@ -34,6 +34,12 @@ def _job_name(chat_id: int, suffix: str) -> str:
     return f"atlas:{chat_id}:{suffix}"
 
 
+def _turn_timeout_seconds(game) -> int:
+    """Reduce the turn timer by 5s after every 3 completed rounds."""
+    reductions = game.rounds_completed // 3
+    return max(5, config.TURN_TIMEOUT_SECONDS - (reductions * 5))
+
+
 def _cancel_jobs(context: ContextTypes.DEFAULT_TYPE, chat_id: int, suffix: str) -> None:
     for job in context.job_queue.get_jobs_by_name(_job_name(chat_id, suffix)):
         job.schedule_removal()
@@ -262,7 +268,8 @@ async def _begin_game(context: ContextTypes.DEFAULT_TYPE, chat_id: int) -> None:
             f"🎮 <b>{mode_label} Atlas has started!</b>\n"
             f"{rules}\n\n"
             f"Turn order: {html.escape(order)}\n"
-            f"You have {config.TURN_TIMEOUT_SECONDS}s per turn."
+            f"You have {_turn_timeout_seconds(game)}s per turn. "
+            f"Time decreases by 5s every 3 completed rounds (minimum 5s)."
         ),
         parse_mode=ParseMode.HTML,
     )
@@ -285,12 +292,14 @@ async def _announce_turn(context: ContextTypes.DEFAULT_TYPE, chat_id: int) -> No
     if game.mode == GameMode.CLASSIC and game.last_letter:
         letter_hint = f"\nMust start with the letter: <b>{game.last_letter.upper()}</b>"
 
+    turn_seconds = _turn_timeout_seconds(game)
     await context.bot.send_message(
         chat_id=chat_id,
         text=(
             f"👉 {mention(current.user_id, current.name)}'s turn!"
             f"{letter_hint}\n"
-            f"⏱ You have {config.TURN_TIMEOUT_SECONDS} seconds."
+            f"⏱ You have {turn_seconds} seconds. "
+            f"(Round {game.rounds_completed + 1})"
         ),
         parse_mode=ParseMode.HTML,
     )
@@ -298,7 +307,7 @@ async def _announce_turn(context: ContextTypes.DEFAULT_TYPE, chat_id: int) -> No
     _cancel_jobs(context, chat_id, "turn")
     context.job_queue.run_once(
         turn_timeout_callback,
-        when=config.TURN_TIMEOUT_SECONDS,
+        when=turn_seconds,
         chat_id=chat_id,
         name=_job_name(chat_id, "turn"),
     )
@@ -313,6 +322,8 @@ async def turn_timeout_callback(context: ContextTypes.DEFAULT_TYPE) -> None:
     eliminated, _next_player = game.eliminate_current()
     if eliminated is None:
         return
+
+    game.complete_turn()
 
     await context.bot.send_message(
         chat_id=chat_id,
@@ -362,6 +373,8 @@ async def game_answer_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
 
     display = geo_db.display_name(message.text)
     await message.reply_text(f"✅ {html.escape(display)} accepted!")
+
+    game.complete_turn()
 
     if game.is_over():
         await _finish_game(context, chat.id)
@@ -508,3 +521,4 @@ async def top_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         lines.append(f"{i}. {html.escape(name)} — {wins}W / {games}G ({win_rate}%)")
 
     await update.effective_message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
+    
